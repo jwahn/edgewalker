@@ -94,7 +94,7 @@ Hook → `Router` → HID thread → `Receiver` (device screen model) → `HidSt
 - Cause (HCI traces, two hosts): Windows connects out to a paired host by itself when the link drops while an ATT exchange it started is unanswered. The delivery check is such an exchange (an indication). A host that leaves its disk-unlock screen drops the link it made there and makes a new one within a second; Windows' own attempt runs into it, Windows cancels, and from then on the adapter sends no data on the new link.
 - Control: check on, pointer moving while the host left the unlock screen: Windows' attempt 17 ms after the drop, then the dead link. Check off, or with the rule below: no attempt, the new link works.
 - Rule (`CHECK_AFTER` in `hogp`): no delivery check on a link younger than 60 s, and a check still unanswered when its host drops or re-makes the link is withdrawn.
-- Not the cause: Windows' stored identity key (IRK) of the host. 0.36.0-0.36.1 removed it and switched the radio off and on; a host whose key was absent failed the same way, so 0.37.0 removed that step.
+- Not the cause: Windows' stored identity key (IRK) of the host. 0.36.0-0.36.1 removed it and switched the radio off and on; a host whose key was absent failed the same way, so 1.0.0 removed that step.
 - Do not switch the Bluetooth radio off and on to recover a link in this state: it left Windows without Bluetooth until the PC was restarted. Plugging the adapter in again recovers it.
 - A host's own "Connect" button for this PC uses classic Bluetooth, which the app does not offer: the host then reports an error and may delete its pairing. Hosts reconnect over Bluetooth LE by themselves; switching Bluetooth off and on at the host makes it try again.
 
