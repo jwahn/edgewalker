@@ -27,7 +27,7 @@ use windows::Foundation::TypedEventHandler;
 use windows::Win32::Foundation::ERROR_TIMEOUT;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
-use crate::advertise::{self, Ask, dropped, needed, AfterQuiet, Reconnect, Situation, QUIET_AFTER, RECONNECT_TIME, WATCH};
+use crate::advertise::{self, Ask, dropped, needed, AfterQuiet, Reconnect, IN_USE_TIME, Situation, QUIET_AFTER, RECONNECT_TIME, WATCH};
 use crate::delivery::Delivery;
 use crate::steady::{Change, Steady};
 use crate::link::{from_buffer, to_buffer, LinkEvent, LinkHandle, LinkInfo, HostState};
@@ -1532,6 +1532,9 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
     // moment: send at half rate until this instant.
     let mut warmup_until = Instant::now();
     let mut last_move_at = Instant::now();
+    // The last pass on which a device had the pointer and keyboard; reports go
+    // out only then.
+    let mut last_in_use: Option<Instant> = None;
     let mut last_param_poll = Instant::now();
     let mut cur_interval_ms: Option<f64> = None;
     let mut warned_others = false;
@@ -1852,12 +1855,17 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
 
         let mode = if p.advertise_when_connected { OfflineAdvertising::Always } else { OFFLINE_ADVERTISING.lock().map(|g| *g).unwrap_or_default() };
         let asked = ADVERTISE_ASKED.lock().ok().and_then(|mut g| g.take());
-        match reconnect.step(Instant::now(), &p.hosts, &raw_online, mode, asked.as_ref()) {
+        if model.active() {
+            last_in_use = Some(Instant::now());
+        }
+        let in_use = last_in_use.is_some_and(|t| t.elapsed() < IN_USE_TIME);
+        match reconnect.step(Instant::now(), &p.hosts, &raw_online, mode, in_use, asked.as_ref()) {
             Some(advertise::Change::Start(why)) => match reconnect.limit() {
                 Some(t) => log(format!("reconnect advertisement started for up to {} s: {why}", t.as_secs())),
                 None => log(format!("reconnect advertisement started: {why}; no time limit")),
             },
             Some(advertise::Change::Stop(why)) => log(format!("reconnect advertisement stopped: {why}")),
+            Some(advertise::Change::IdleDrop) => log("reconnect advertisement not started: the device went offline while idle (it may be asleep); touch its edge or click it".into()),
             None => {}
         }
         let state = if mode == OfflineAdvertising::Always || raw_online.len() >= p.hosts.len() {

@@ -37,7 +37,7 @@ To type a device's startup password from this PC (for example at a Mac's disk-un
 4. If macOS opens Keyboard Setup Assistant, close it.
 5. Name the Mac on the Pairing page, then set its display size on the Pointer page (System Settings › Displays shows it).
 
-After that it connects by itself. When a device has been away for more than 2 minutes, push the pointer against its edge or click it on the Home page; it reconnects within a few seconds.
+After that it connects by itself. When a device dropped while you were not using it, or has been away for more than 2 minutes, push the pointer against its edge or click it on the Home page; it reconnects within a few seconds.
 
 ### A device that restarts and waits for its password
 
@@ -66,8 +66,8 @@ An iPhone works: typing as it is, and the pointer once *AssistiveTouch* is on (S
 | Open the window | Click the tray icon |
 | Pause / resume | Home › *Share keyboard and mouse* |
 | Start with Windows | Home › *Start with Windows* |
-| Reconnect a device that was away for more than 2 minutes | Push the pointer against its edge, or click it on Home |
-| How long this PC waits for an offline device | Pairing › *Advertising for offline devices*: *Smart* (up to 2 minutes, then up to 30 s whenever the pointer touches the device's edge), *Always* (more work for the Bluetooth adapter) or *Up to 2 min*. It ends 10 s after every paired device is connected |
+| Reconnect a device that dropped while idle or was away for more than 2 minutes | Push the pointer against its edge, or click it on Home |
+| How long this PC waits for an offline device | Pairing › *Advertising for offline devices*: *Smart* (up to 2 minutes after a drop while in use; otherwise up to 30 s whenever the pointer touches the device's edge, so that a sleeping device stays asleep), *Always* (more work for the Bluetooth adapter) or *Up to 2 min*. It ends 10 s after every paired device is connected |
 | Type the password of a restarted device | Pairing › *Fixed Bluetooth address* ([how](#a-device-that-restarts-and-waits-for-its-password)) |
 | Arrange the screens | Home: drag a device to where it sits on your desk |
 | Keep the pointer off a device that stays connected | Home: drag it away from the other screens; drag it back to use it again |
@@ -148,7 +148,7 @@ MIT — see [LICENSE](LICENSE). © 2026 Alvin Liu · https://www.alvinliu.com
 4. 如果 macOS 弹出“键盘设置助理”，关掉它。
 5. 在“配对”页给这台 Mac 起个名字，再到“指针”页填它的显示器尺寸（Mac 的 系统设置 › 显示器 里能看到）。
 
-之后它会自动连接。设备离开超过 2 分钟后，把指针推到它那一侧的边界，或在主页点击它，几秒内就会重连。
+之后它会自动连接。设备在闲置时掉线，或离开超过 2 分钟后，把指针推到它那一侧的边界，或在主页点击它，几秒内就会重连。
 
 ### 设备重启后等待输入密码
 
@@ -177,8 +177,8 @@ iPhone 可以用：打字直接可用；打开“辅助触控”（设置 › �
 | 打开窗口 | 点击托盘图标 |
 | 暂停 / 恢复 | 主页 ›“共享键盘和鼠标” |
 | 开机时启动 | 主页 ›“开机时启动” |
-| 重连离开超过 2 分钟的设备 | 把指针推到它的边界，或在主页点击它 |
-| 等待离线设备多久 | “配对”页 ›“设备掉线后的广播”：“智能”（最多 2 分钟，之后指针每次碰到设备边界再广播最多 30 秒）、“持续”（蓝牙适配器负担更重）或“最多 2 分钟”。所有已配对的设备都连上 10 秒后停止 |
+| 重连闲置时掉线或离开超过 2 分钟的设备 | 把指针推到它的边界，或在主页点击它 |
+| 等待离线设备多久 | “配对”页 ›“设备掉线后的广播”：“智能”（使用中掉线时最多 2 分钟；其余情况在指针碰到设备边界时广播最多 30 秒，不会吵醒休眠的设备）、“持续”（蓝牙适配器负担更重）或“最多 2 分钟”。所有已配对的设备都连上 10 秒后停止 |
 | 为重启的设备输入密码 | “配对”页 ›“固定蓝牙地址”（[方法](#设备重启后等待输入密码)） |
 | 排列屏幕 | 主页：把设备拖到它在桌上的实际位置 |
 | 限制指针通过的范围 | 主页：拖动黄线的一端；双击恢复 |

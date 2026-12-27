@@ -19,6 +19,13 @@ pub const QUIET_AFTER: Duration = Duration::from_secs(10);
 pub const RECONNECT_TIME: Duration = Duration::from_secs(120);
 /// The same after the pointer touched the edge where an offline device is.
 pub const EDGE_TIME: Duration = Duration::from_secs(30);
+/// `Smart`: a device that drops is advertised for only if one was used this
+/// recently. An idle one may have gone to sleep, and to a sleeping device the
+/// advertisement of its keyboard means that a key was pressed: it wakes up.
+pub const IN_USE_TIME: Duration = Duration::from_secs(60);
+/// The service lost this soon after an idle device dropped: the adapter took
+/// both, the device did not go to sleep.
+const LOST_WITH_SERVICE: Duration = Duration::from_secs(15);
 /// Most time counted between two passes: a PC that sleeps does not advertise.
 const LONGEST_PASS: Duration = Duration::from_secs(1);
 /// A device lost this soon after the change was lost because of it.
@@ -69,6 +76,8 @@ pub fn needed(s: &Situation) -> Option<&'static str> {
 pub enum Change {
     Start(&'static str),
     Stop(&'static str),
+    /// An idle device went offline; not advertised for (`IN_USE_TIME`).
+    IdleDrop,
 }
 
 /// A wish to advertise for offline devices.
@@ -94,6 +103,9 @@ pub struct Reconnect {
     seen: Option<(Vec<String>, Vec<String>)>,
     /// The setting at the last pass.
     mode: OfflineAdvertising,
+    /// When an idle device dropped last, and that it was the service's fault.
+    idle_drop: Option<Instant>,
+    service_took_it: bool,
 }
 
 impl Reconnect {
@@ -109,11 +121,14 @@ impl Reconnect {
     /// The service was published (again): time without it does not count.
     pub fn published(&mut self) {
         self.used = Duration::ZERO;
-        self.last = None;
+        if let (Some(last), Some(drop)) = (self.last.take(), self.idle_drop.take()) {
+            self.service_took_it = last.saturating_duration_since(drop) < LOST_WITH_SERVICE;
+        }
     }
 
-    /// One pass.
-    pub fn step(&mut self, now: Instant, paired: &[String], online: &[String], mode: OfflineAdvertising, ask: Option<&Ask>) -> Option<Change> {
+    /// One pass. `in_use`: a device was used within `IN_USE_TIME`.
+    pub fn step(&mut self, now: Instant, paired: &[String], online: &[String], mode: OfflineAdvertising, in_use: bool, ask: Option<&Ask>) -> Option<Change> {
+        let republished = self.last.is_none();
         self.used += self.last.replace(now).map_or(Duration::ZERO, |t| now.saturating_duration_since(t).min(LONGEST_PASS));
         let was = std::mem::replace(&mut self.mode, mode);
         let always = mode == OfflineAdvertising::Always;
@@ -126,6 +141,11 @@ impl Reconnect {
         if started || self.seen.as_ref().is_some_and(|(p, o)| p != paired || o != online) {
             self.seen = Some((paired.to_vec(), online.to_vec()));
         }
+        let idle = dropped && mode == OfflineAdvertising::Smart && !in_use && !republished;
+        if idle {
+            self.idle_drop = Some(now);
+        }
+        let service_took_it = std::mem::take(&mut self.service_took_it);
         if paired.iter().all(|d| online.contains(d)) {
             return std::mem::take(&mut self.open).then_some(Change::Stop("no paired device is offline"));
         }
@@ -133,8 +153,10 @@ impl Reconnect {
             Some(*why)
         } else if started {
             Some("the app started")
-        } else if dropped {
+        } else if dropped && !idle {
             Some("a paired device went offline")
+        } else if service_took_it {
+            Some("the Bluetooth service was lost and is back")
         } else if added {
             // The others were switched off to pair it, and come back now.
             Some("a device was paired")
@@ -156,7 +178,7 @@ impl Reconnect {
             self.open = false;
             return Some(Change::Stop("time limit"));
         }
-        None
+        (idle && !self.open).then_some(Change::IdleDrop)
     }
 
     fn start(&mut self, why: &'static str, limit: Duration) -> Change {
@@ -266,8 +288,12 @@ mod tests {
         }
 
         fn step(&mut self, paired: &str, online: &str, mode: OfflineAdvertising, ask: Option<Ask>) -> Option<Change> {
+            self.pass(paired, online, mode, true, ask)
+        }
+
+        fn pass(&mut self, paired: &str, online: &str, mode: OfflineAdvertising, in_use: bool, ask: Option<Ask>) -> Option<Change> {
             self.now += Duration::from_millis(500);
-            self.r.step(self.now, &ids(paired), &ids(online), mode, ask.as_ref())
+            self.r.step(self.now, &ids(paired), &ids(online), mode, in_use, ask.as_ref())
         }
 
         /// Nothing happens for `secs`: the first change, and after how long.
@@ -368,6 +394,70 @@ mod tests {
         // a click or another device going offline gives the full time
         assert_eq!(t.step("a b", "", Smart, None), Some(Change::Start("a paired device went offline")));
         assert_eq!(t.wait("a b", "", Smart, 1000), Some((OVER.unwrap(), LIMIT)));
+    }
+
+    const DROP: Option<Change> = Some(Change::Start("a paired device went offline"));
+
+    /// Every device connected, the advertisement closed.
+    fn all_online(paired: &str, mode: OfflineAdvertising) -> Run {
+        let mut t = Run::new();
+        t.step(paired, "", mode, None);
+        assert_eq!(t.step(paired, paired, mode, None), Some(Change::Stop("no paired device is offline")));
+        t
+    }
+
+    #[test]
+    fn an_idle_device_that_drops_is_left_alone_in_smart_mode() {
+        let mut t = all_online("a b", Smart);
+        assert_eq!(t.pass("a b", "b", Smart, false, None), Some(Change::IdleDrop));
+        assert_eq!(t.pass("a b", "b", Smart, false, None), None, "said once");
+        assert_eq!(t.pass("a b", "b", Smart, true, None), None, "use of another device later starts nothing");
+        assert_eq!(t.wait("a b", "b", Smart, 1000), None);
+        assert!(!t.r.is_open());
+        // the edge and a click still do
+        assert!(matches!(t.pass("a b", "b", Smart, false, Some(Ask::Edge("a".into()))), Some(Change::Start(_))));
+        assert_eq!(t.r.limit(), Some(EDGE_TIME));
+        assert_eq!(t.wait("a b", "b", Smart, 1000), Some((OVER.unwrap(), EDGE_TIME.as_secs())));
+        assert_eq!(t.pass("a b", "b", Smart, false, Some(Ask::Again("click"))), Some(Change::Start("click")));
+        assert_eq!(t.r.limit(), Some(RECONNECT_TIME));
+    }
+
+    #[test]
+    fn a_device_that_drops_in_use_or_in_another_mode_is_advertised_for() {
+        assert_eq!(all_online("a", Smart).pass("a", "", Smart, true, None), DROP);
+        assert_eq!(all_online("a", Timed).pass("a", "", Timed, false, None), DROP);
+        assert_eq!(all_online("a", Always).pass("a", "", Always, false, None), DROP);
+    }
+
+    #[test]
+    fn an_idle_drop_does_not_touch_a_running_advertisement() {
+        let mut t = Run::new();
+        t.step("a b", "b", Smart, None);
+        assert_eq!(t.wait("a b", "b", Smart, LIMIT - 10), None);
+        assert_eq!(t.pass("a b", "", Smart, false, None), None);
+        assert!(t.r.is_open());
+        assert_eq!(t.wait("a b", "", Smart, 1000), Some((OVER.unwrap(), 9)), "not prolonged");
+    }
+
+    #[test]
+    fn a_drop_together_with_the_service_is_not_an_idle_one() {
+        const BACK: Option<Change> = Some(Change::Start("the Bluetooth service was lost and is back"));
+        // seen before the service was found lost
+        let mut t = all_online("a", Smart);
+        assert_eq!(t.pass("a", "", Smart, false, None), Some(Change::IdleDrop));
+        assert_eq!(t.wait("a", "", Smart, 5), None);
+        t.r.published();
+        assert_eq!(t.pass("a", "", Smart, false, None), BACK);
+        // seen only after the service is back
+        let mut t = all_online("a", Smart);
+        t.r.published();
+        assert_eq!(t.pass("a", "", Smart, false, None), DROP);
+        // a device long asleep is not woken by it
+        let mut t = all_online("a", Smart);
+        t.pass("a", "", Smart, false, None);
+        assert_eq!(t.wait("a", "", Smart, 100), None);
+        t.r.published();
+        assert_eq!(t.wait("a", "", Smart, 1000), None);
     }
 
     #[test]

@@ -301,6 +301,8 @@ fn restart_radio() {
     // On in any case: "off" may still take effect after its time was up.
     for _ in 0..3 {
         if switch(&radio, RadioState::On) {
+            // The devices did not leave by themselves.
+            crate::hogp::advertise_again("Bluetooth was restarted");
             return;
         }
     }
