@@ -91,11 +91,6 @@ pub fn window() -> Option<HWND> {
     UI.with(|u| u.borrow().as_ref().map(|u| u.hwnd))
 }
 
-/// The same, for other threads than the main one.
-pub fn find_window() -> Option<HWND> {
-    unsafe { FindWindowW(CLASS, None) }.ok()
-}
-
 /// Show a message with one button on the page. The window must be open.
 pub fn post_notice(title: &str, body: &str) {
     post(&serde_json::json!({ "notice": { "title": title, "body": body } }));

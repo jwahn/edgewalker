@@ -118,6 +118,11 @@ impl Reconnect {
         (self.mode != OfflineAdvertising::Always).then_some(self.limit)
     }
 
+    /// Time left while it is open with a limit.
+    pub fn left(&self) -> Option<Duration> {
+        (self.open && self.mode != OfflineAdvertising::Always).then(|| self.limit.saturating_sub(self.used))
+    }
+
     /// The service was published (again): time without it does not count.
     pub fn published(&mut self) {
         self.used = Duration::ZERO;

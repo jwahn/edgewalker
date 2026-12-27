@@ -666,6 +666,14 @@ fn link_stuck(paused_for: Duration, since_slow: Duration) -> bool {
     paused_for >= STUCK_AFTER && since_slow < STUCK_EVIDENCE
 }
 
+/// No delivery check goes out on a link younger than this. A check is an
+/// indication, and Windows connects to the device by itself when the link
+/// drops while one is unanswered. That attempt runs into the device's own
+/// reconnection and leaves the adapter unable to send on the new link
+/// (measured: a Mac leaving its disk-unlock screen for the desktop drops the
+/// link it made there, seconds to a minute old, and makes a new one).
+const CHECK_AFTER: Duration = Duration::from_secs(60);
+
 /// Longest wait for the device to set up a link it has just made.
 const SETTLE_MAX: Duration = Duration::from_secs(5);
 
@@ -891,6 +899,8 @@ pub static OFFLINE_ADVERTISING: Mutex<OfflineAdvertising> = Mutex::new(OfflineAd
 static ADVERTISE_ASKED: Mutex<Option<Ask>> = Mutex::new(None);
 /// For the window: `RECONNECT_*`.
 static RECONNECT: AtomicU8 = AtomicU8::new(RECONNECT_NONE);
+/// Seconds left of the limited wait for offline devices; 0 when not waiting.
+static RECONNECT_LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const RECONNECT_NONE: u8 = 0;
 const RECONNECT_WAITING: u8 = 1;
 const RECONNECT_STOPPED: u8 = 2;
@@ -924,6 +934,11 @@ pub fn reconnect_state() -> Option<&'static str> {
         RECONNECT_STOPPED => Some("stopped"),
         _ => None,
     }
+}
+
+/// Seconds left while "waiting"; 0 otherwise.
+pub fn reconnect_left() -> u32 {
+    RECONNECT_LEFT.load(Ordering::SeqCst)
 }
 
 /// When the keyboard hook last saw a key (for key-latency diagnostics).
@@ -1281,6 +1296,10 @@ impl<'a> Health<'a> {
         }
         if self.looked.elapsed() >= Self::LOOK_EVERY {
             self.looked = Instant::now();
+            // In case Windows did not report the change.
+            if crate::radio::is_off() {
+                crate::radio::note_off();
+            }
             // Quiet on purpose is no sign of trouble; then only the adapter
             // tells whether the service is there.
             let quiet = adv.is_quiet();
@@ -1315,6 +1334,7 @@ impl<'a> Health<'a> {
                 }
             }
         }
+        self.seen.radio_off = crate::radio::went_off();
         self.seen.doubtful_for = self.doubtful_since.map(|t| t.elapsed());
         self.seen.device_online = device_online;
         self.seen.pairing = PAIRING.load(Ordering::SeqCst);
@@ -1382,6 +1402,8 @@ fn run(mut p: HogpParams, out_rx: std::sync::mpsc::Receiver<Msg>, stop: &AtomicB
     let mut said = String::new();
     // The adapter was gone and has not been seen since.
     let mut adapter_gone = false;
+    // The radio was switched off.
+    let mut radio_off = false;
     let mut say = |s: String| {
         if s != said {
             log(s.clone());
@@ -1389,6 +1411,27 @@ fn run(mut p: HogpParams, out_rx: std::sync::mpsc::Receiver<Msg>, stop: &AtomicB
         }
     };
     loop {
+        crate::radio::watch();
+        if crate::radio::is_off() {
+            radio_off = true;
+            down_since.get_or_insert_with(Instant::now);
+            say("Bluetooth is switched off; waiting until it is on".into());
+            // Look for the radio again now and then: it may be unplugged.
+            let t = Instant::now();
+            while crate::radio::is_off() && t.elapsed() < Duration::from_secs(2) {
+                if !idle(&out_rx, stop, Duration::from_millis(100)) {
+                    return;
+                }
+            }
+            continue;
+        }
+        if std::mem::take(&mut radio_off) {
+            // Let Windows finish setting up the adapter.
+            if !idle(&out_rx, stop, Duration::from_secs(1)) {
+                return;
+            }
+            log("Bluetooth radio was switched off and on: publishing the HID service again".into());
+        }
         let dirty = Arc::new(AtomicBool::new(true));
         let lines = std::cell::RefCell::new(Vec::new());
         let r = publish(&p, dirty.clone(), &|s| lines.borrow_mut().push(s));
@@ -1422,7 +1465,9 @@ fn run(mut p: HogpParams, out_rx: std::sync::mpsc::Receiver<Msg>, stop: &AtomicB
                             down_since = Some(Instant::now());
                             say(format!("HID service lost: {why}; publishing it again when Bluetooth works"));
                         }
-                        backoff.lost(live_for.unwrap_or_default())
+                        let delay = backoff.lost(live_for.unwrap_or_default());
+                        radio_off = crate::radio::went_off();
+                        if radio_off { Duration::ZERO } else { delay }
                     }
                 }
             }
@@ -1614,7 +1659,7 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
         }
         // ---- the service itself: gone with its adapter?
         if let Some(why) = health.check(!last_online.is_empty(), dirty.load(Ordering::SeqCst), &adv) {
-            adv.lost(health.adapter_gone, log);
+            adv.lost(health.adapter_gone || health.seen.radio_off, log);
             // As when every device disconnects: the router takes the input back
             // to this PC. Held keys and buttons are gone with this state.
             if link_up {
@@ -1709,8 +1754,6 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
                     PAIRING.store(false, Ordering::SeqCst);
                     p.hosts.push(id.clone());
                     drop_classic_pairing(&id, Duration::from_secs(3), true);
-                    let done = ev.clone();
-                    crate::host_key::paired(&id, move |e| done(e));
                     ev(LinkEvent::HidPaired(id));
                 }
             }
@@ -1757,6 +1800,9 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
                         if let Some(t) = link_params_at.get_mut(h) {
                             *t = now;
                         }
+                        if let Some(t) = online_since.get_mut(h) {
+                            *t = Instant::now();
+                        }
                     }
                     true
                 } else {
@@ -1800,8 +1846,6 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
                 let iv = dev.as_ref().and_then(|d| d.GetConnectionParameters().ok()).and_then(|c| c.ConnectionInterval().ok()).map(|i| i as f64 * 1.25);
                 log(format!("device connected: {:?} ({}) interval={:?} ms", names.get(id), addr_tail(id), iv));
                 drop_classic_pairing(id, Duration::from_secs(3), false);
-                let done = ev.clone();
-                crate::host_key::connected(id, move |e| done(e));
                 devs.insert(id.clone(), (dev, iv));
             }
             let changed = online != last_online || std::mem::take(&mut force_report);
@@ -1817,6 +1861,11 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
                 let _ = model.on_link_down();
                 hid.release_all();
                 log("the device with the pointer disconnected".into());
+                if let Some(op) = check_op.take() {
+                    let _ = op.Cancel();
+                    log("delivery check: withdrawn, the device is gone".into());
+                }
+                delivery = Delivery::default();
             }
             if changed {
                 // Neighbors came or went: update where the pointer may leave.
@@ -1878,6 +1927,7 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
             RECONNECT_STOPPED
         };
         RECONNECT.store(state, Ordering::SeqCst);
+        RECONNECT_LEFT.store(if state == RECONNECT_WAITING { reconnect.left().map_or(0, |d| d.as_secs() as u32) } else { 0 }, Ordering::SeqCst);
         adv.tick(
             &Seen {
                 when_connected: p.advertise_when_connected,
@@ -2321,7 +2371,17 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
                 ev(LinkEvent::Msg(r));
             }
         }
-        if let (true, Some(chr), Some(client)) = (confirm && delivery.due(), &pubd.chars.check, &check_client) {
+        // No check on a young link (see `CHECK_AFTER`), and none left over
+        // from the link before it.
+        let young = online_since.get(&host_id).map_or(true, |t| t.elapsed() < CHECK_AFTER);
+        if young && (check_op.is_some() || delivery.behind) {
+            if let Some(op) = check_op.take() {
+                let _ = op.Cancel();
+                log(format!("delivery check: withdrawn, the link to {} is new", addr_tail(&host_id)));
+            }
+            delivery = Delivery::default();
+        }
+        if let (true, Some(chr), Some(client)) = (confirm && !young && delivery.due(), &pubd.chars.check, &check_client) {
             if let Ok(op) = to_buffer(&[100]).and_then(|b| chr.NotifyValueForSubscribedClientAsync(&b, client)) {
                 check_op = Some(op);
                 delivery.asked(Instant::now());

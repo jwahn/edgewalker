@@ -1,6 +1,7 @@
 //! When to take the HID service down and publish it again (pure logic, no
 //! Bluetooth calls; the calls are in `hogp`). An unplugged adapter takes the
-//! service with it, and it does not come back when the adapter does.
+//! service with it, and it does not come back when the adapter does. The same
+//! goes for a radio that is switched off (`radio`).
 //!
 //! This only observes. Nothing here or in `hogp` resets the radio or the
 //! adapter: that left Windows' Bluetooth unusable (see TROUBLESHOOTING.md).
@@ -21,6 +22,8 @@ pub enum Adapter {
 /// The state of the published service.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Observed {
+    /// The radio was switched off since the service was published.
+    pub radio_off: bool,
     /// "No adapter" answers in a row, up to now.
     pub missing: u32,
     /// Another adapter than the one the service was published on.
@@ -48,6 +51,11 @@ const DOUBT_HOLD_PAIRING: Duration = Duration::from_secs(30);
 /// Advertising that stopped is no reason while a device is connected: the link
 /// may work, and publishing again would cut it.
 pub fn service_lost(o: &Observed) -> Option<&'static str> {
+    // Nothing else shows it: the adapter stays, the advertisement counts as
+    // started, and devices may even come back once before it is dead.
+    if o.radio_off {
+        return Some("the Bluetooth radio was switched off");
+    }
     if o.missing >= if o.device_online { MISSING_WITH_DEVICE } else { 1 } {
         return Some("the Bluetooth adapter is gone");
     }
@@ -127,6 +135,15 @@ mod tests {
     #[test]
     fn another_adapter_loses_the_service() {
         assert!(service_lost(&Observed { other_adapter: true, device_online: true, ..Default::default() }).is_some());
+    }
+
+    #[test]
+    fn a_radio_switched_off_loses_the_service_whatever_else_is_seen() {
+        for device_online in [false, true] {
+            for pairing in [false, true] {
+                assert!(service_lost(&Observed { radio_off: true, device_online, pairing, ..Default::default() }).is_some());
+            }
+        }
     }
 
     #[test]
