@@ -214,7 +214,7 @@ static EN: Text = Text {
     address_failed_title: "Nothing changed",
     address_declined: "Administrator rights were not given.",
     address_failed: "Windows did not accept the setting. The log has the reason.",
-    hotkeys_same: "The two shortcuts must be different.",
+    hotkeys_same: "Each shortcut must be different.",
     hotkey_refused: "Not saved: this shortcut can't be used.",
 };
 
@@ -269,7 +269,7 @@ static ZH: Text = Text {
     address_failed_title: "没有改动",
     address_declined: "没有获得管理员权限。",
     address_failed: "Windows 没有接受这个设置，原因见日志。",
-    hotkeys_same: "两个快捷键不能相同。",
+    hotkeys_same: "快捷键不能重复。",
     hotkey_refused: "未保存：这个快捷键无法使用。",
 };
 

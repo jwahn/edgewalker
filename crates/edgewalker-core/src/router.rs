@@ -47,6 +47,8 @@ pub struct RouterConfig {
     pub layout: Layout,
     pub switch_hotkey: Chord,
     pub panic_hotkey: Chord,
+    /// Explicit destinations, including this PC and detached screens.
+    pub direct_hotkeys: Vec<(Chord, usize)>,
     pub modifier_map: ModifierMap,
     /// Key mapping per layout screen (falls back to `modifier_map`).
     pub screen_mods: Vec<ModifierMap>,
@@ -62,6 +64,7 @@ impl Default for RouterConfig {
             layout: Layout::single(1920.0, 1080.0, 1920.0, 1080.0, Edge::Right),
             switch_hotkey: "Ctrl+Alt+Space".parse().unwrap(),
             panic_hotkey: "Ctrl+Alt+Backspace".parse().unwrap(),
+            direct_hotkeys: Vec::new(),
             modifier_map: ModifierMap::pc_to_mac(),
             screen_mods: Vec::new(),
             edge_switching: true,
@@ -288,6 +291,31 @@ impl Router {
         }
     }
 
+    fn direct_switch(&mut self, screen: usize, now_ms: u64, d: &mut Decision) {
+        if screen == PC {
+            if self.target == Target::Remote {
+                self.go_local(None, Reason::Hotkey, now_ms, d);
+            }
+            return;
+        }
+        if !self.enabled || self.locked || self.accepting != Some(true) || !self.cfg.layout.online(screen) {
+            return;
+        }
+        if self.target == Target::Local {
+            self.saved_local_pos = self.last_pos;
+            self.go_remote(screen, Edge::Left, 0, false, now_ms, d);
+        } else if self.remote_screen != screen {
+            // Unlike a pointer exit, the old receiver still owns the held modifiers.
+            d.actions.push(Action::Send(Msg::Leave));
+            self.orphan_remote();
+            self.doubtful.remove(&screen);
+            self.remote_screen = screen;
+            self.last_remote = screen;
+            d.actions.push(Action::Send(Msg::Enter { screen: screen as u8, edge: Edge::Left, pos: 0, warp: false }));
+            d.actions.push(Action::ScreenChanged { screen });
+        }
+    }
+
     pub fn handle(&mut self, input: Input, now_ms: u64) -> Decision {
         let mut d = Decision::default();
         match input {
@@ -384,6 +412,12 @@ impl Router {
                         Target::Remote => self.go_local(None, Reason::Hotkey, now_ms, d),
                         Target::Local => self.hotkey_remote(now_ms, d),
                     }
+                    return;
+                }
+                if let Some(&(_, screen)) = self.cfg.direct_hotkeys.iter().find(|(c, _)| self.chord_hit(c, usage)) {
+                    self.keys.insert(usage, Delivered::Hotkey);
+                    d.swallow = true;
+                    self.direct_switch(screen, now_ms, d);
                     return;
                 }
                 match self.target {
@@ -974,6 +1008,50 @@ mod tests {
         let mut r = Router::new(RouterConfig { layout: l, ..RouterConfig::default() }, SCREEN);
         r.handle(Input::RemoteStatus { accepting: true }, 0);
         r
+    }
+
+    #[test]
+    fn direct_shortcuts_cross_gaps_and_return_without_pausing() {
+        let mut r = three_devices();
+        r.cfg.layout.screens[2].rect.x += 500.0;
+        assert!(r.cfg.layout.detached(2));
+        let pc = "Ctrl+1".parse::<Chord>().unwrap();
+        let a = "Ctrl+2".parse::<Chord>().unwrap();
+        let b = "Ctrl+3".parse::<Chord>().unwrap();
+        r.cfg.direct_hotkeys = vec![(pc, PC), (a, 1), (b, 2)];
+        r.handle(Input::MouseMove { x: 300, y: 200 }, 0);
+        key(&mut r, u::LEFT_CTRL, KeyAction::Down);
+        assert!(key(&mut r, b.key, KeyAction::Down).swallow);
+        assert_eq!(r.remote_screen(), Some(2));
+        assert!(sent(&key(&mut r, b.key, KeyAction::Down)).is_empty());
+        assert!(key(&mut r, b.key, KeyAction::Up).swallow);
+        key(&mut r, u::LEFT_CTRL, KeyAction::Up);
+        key(&mut r, u::LEFT_CTRL, KeyAction::Down);
+        let change = key(&mut r, a.key, KeyAction::Down);
+        assert_eq!(sent(&change), vec![Msg::Leave, Msg::Enter { screen: 1, edge: Edge::Left, pos: 0, warp: false }]);
+        assert_eq!(r.remote_screen(), Some(1));
+        assert!(key(&mut r, a.key, KeyAction::Up).swallow);
+        assert!(sent(&key(&mut r, u::LEFT_CTRL, KeyAction::Up)).is_empty());
+        r.handle(Input::ScreenOnline { screen: 2, online: false }, 1);
+        key(&mut r, u::LEFT_CTRL, KeyAction::Down);
+        assert!(sent(&key(&mut r, b.key, KeyAction::Down)).is_empty());
+        assert_eq!(r.remote_screen(), Some(1));
+        let back = key(&mut r, pc.key, KeyAction::Down);
+        assert!(back.actions.contains(&Action::ShowCursorAt { x: 300, y: 200 }));
+        assert!(r.enabled());
+    }
+
+    #[test]
+    fn direct_shortcuts_respect_pause_lock_and_link_loss() {
+        for input in [Input::SetEnabled(false), Input::Locked(true), Input::LinkDown] {
+            let mut r = router();
+            let c = "Ctrl+2".parse::<Chord>().unwrap();
+            r.cfg.direct_hotkeys.push((c, 1));
+            r.handle(input, 0);
+            key(&mut r, u::LEFT_CTRL, KeyAction::Down);
+            key(&mut r, c.key, KeyAction::Down);
+            assert_eq!(r.target(), Target::Local);
+        }
     }
 
     #[test]

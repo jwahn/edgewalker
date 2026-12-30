@@ -167,7 +167,7 @@ impl Layout {
     }
 
     /// Like `index_of`, also taking `PC_ID` for this PC.
-    fn index_of_key(&self, key: &str) -> Option<usize> {
+    pub(crate) fn index_of_key(&self, key: &str) -> Option<usize> {
         if key == PC_ID { Some(PC) } else { self.index_of(key) }
     }
 

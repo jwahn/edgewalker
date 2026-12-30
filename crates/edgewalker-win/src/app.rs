@@ -724,6 +724,7 @@ pub fn ui_state() -> Option<serde_json::Value> {
             "invertWheel": s.invert_wheel,
             "switchHotkey": s.switch_hotkey,
             "panicHotkey": s.panic_hotkey,
+            "directHotkeys": s.direct_hotkeys,
             "logPath": crate::logfile::path().display().to_string(),
             "autostart": autostart_enabled(),
             "disableClassic": s.disable_classic_services,
@@ -765,11 +766,23 @@ pub fn on_ui_command(cmd: &str, key: Option<&str>, value: Option<&serde_json::Va
             with_app(|a| a.settings.modifier_preset = if on { ModifierPreset::SwapAltWin } else { ModifierPreset::Identity });
             rebuild_router();
         }
-        ("set", Some("switchHotkey")) | ("set", Some("panicHotkey")) => {
-            let Some(combo) = value.and_then(|v| v.as_str()) else { return };
+        ("set", Some("switchHotkey" | "panicHotkey" | "directHotkey")) => {
+            let Some(value) = value else { return };
+            let direct = key == Some("directHotkey");
+            let Some(combo) = (if direct { value.get("combo") } else { Some(value) }).and_then(|v| v.as_str()) else { return };
             let err = with_app(|a| {
                 let mut s = a.settings.clone();
-                if key == Some("switchHotkey") {
+                if direct {
+                    let id = value.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+                    if id != edgewalker_core::layout::PC_ID && !s.hosts().iter().any(|h| h == id) {
+                        return Some("unknown device".into());
+                    }
+                    if combo.is_empty() {
+                        s.direct_hotkeys.remove(id);
+                    } else {
+                        s.direct_hotkeys.insert(id.into(), combo.into());
+                    }
+                } else if key == Some("switchHotkey") {
                     s.switch_hotkey = combo.to_string();
                 } else {
                     s.panic_hotkey = combo.to_string();

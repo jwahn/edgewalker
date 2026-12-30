@@ -62,6 +62,7 @@ An iPhone works: typing as it is, and the pointer once *AssistiveTouch* is on (S
 | Go to the other device | Push the pointer past the edge where it sits |
 | Come back | Push the pointer back past the facing edge |
 | Switch without the mouse | `Ctrl+Alt+Space` |
+| Go straight to a connected device, even across a gap, or return without pausing | Keyboard › *Switch directly* › *Change* (optional, one shortcut per destination, requires sharing) |
 | All input back to this PC, pause sharing | `Ctrl+Alt+Backspace` |
 | Open the window | Click the tray icon |
 | Pause / resume | Home › *Share keyboard and mouse* |
@@ -173,6 +174,7 @@ iPhone 可以用：打字直接可用；打开“辅助触控”（设置 › �
 | 切到对方设备 | 把指针推出它所在那一侧的屏幕边缘 |
 | 切回来 | 把指针从相对的那条边推回来 |
 | 不用鼠标切换 | `Ctrl+Alt+Space` |
+| 直接切到已连接的设备（屏幕无需相邻），或返回本机而不暂停共享 | 键盘 › “直接切换” › “更改”（可选，开启共享后可用） |
 | 所有输入回到这台电脑并暂停共享 | `Ctrl+Alt+Backspace` |
 | 打开窗口 | 点击托盘图标 |
 | 暂停 / 恢复 | 主页 ›“共享键盘和鼠标” |

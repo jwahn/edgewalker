@@ -385,6 +385,8 @@
         <button class="btn hk" data-key="panicHotkey" data-i18n="change"></button>
       </div>
     </div>
+    <h2 data-i18n="hkDirect"></h2>
+    <div class="panel" id="directKeys"></div>
     <p class="note" id="hkNote" data-i18n="hkNote"></p>
   </section>
 
@@ -526,6 +528,8 @@ const TEXT = {
     keyboardLede: "Keys are sent by position, so each device's own keyboard layout decides the characters.",
     swapAria: "Swap Alt and Win", swapMac: "Alt acts as Command, Win as Option", swapMacHint: "Matches where the keys sit on an Apple keyboard.",
     swapWin: "Swap Alt and Win", swapWinHint: "Off sends each key as it is, which suits a Windows PC.",
+    hkDirect: "Switch directly", hkClear: "Clear", hkUnset: "Not set",
+    hkLocal: "Return without pausing sharing.", hkRemote: "Works when connected, even across a gap.",
     hkSwitch: "Switch between devices", hkPanic: "Return to this PC and pause sharing", hkPanicHint: "Works even when Bluetooth hangs.",
     change: "Change", hkNote: "A shortcut needs Ctrl, Alt, Shift or Win plus one other key.",
     hkPress: "Press the new shortcut…", hkRecording: "Press the keys together. Esc cancels.", hkAddMod: "Add Ctrl, Alt, Shift or Win to the key.",
@@ -604,6 +608,8 @@ const TEXT = {
     keyboardLede: "按键按位置发送，输入什么字符由每台设备自己的键盘布局决定。",
     swapAria: "交换 Alt 和 Win", swapMac: "Alt 用作 Command，Win 用作 Option", swapMacHint: "与 Apple 键盘上的按键位置一致。",
     swapWin: "交换 Alt 和 Win", swapWinHint: "关闭时按键原样发送，适合 Windows PC。",
+    hkDirect: "直接切换", hkClear: "清除", hkUnset: "未设置",
+    hkLocal: "返回本机，继续共享。", hkRemote: "连接后即可切换，无需屏幕相邻。",
     hkSwitch: "在设备之间切换", hkPanic: "回到这台电脑并暂停共享", hkPanicHint: "蓝牙卡住时也有效。",
     change: "更改", hkNote: "快捷键需要包含 Ctrl、Alt、Shift 或 Win，再加一个其他按键。",
     hkPress: "请按新的快捷键…", hkRecording: "请同时按下这些键。按 Esc 取消。", hkAddMod: "请加上 Ctrl、Alt、Shift 或 Win。",
@@ -1086,7 +1092,7 @@ function render(s) {
   $("fixedAddressHint").textContent = t(s.fixedAddress ? "fixedHintOn" : "fixedHintOff");
   $("fixedPairHint").hidden = !s.fixedAddress;
   pairAsk(s.pairAsk);
-  if (!recording) { $("kSwitch").innerHTML = kbd(s.switchHotkey); $("kPanic").innerHTML = kbd(s.panicHotkey); }
+  if (!recording) { $("kSwitch").innerHTML = kbd(s.switchHotkey); $("kPanic").innerHTML = kbd(s.panicHotkey); renderDirectKeys(s); }
 
   const macs = s.macs || [];
   $("pairLede").textContent = t(macs.length ? "pairLedeSome" : "pairLedeNone");
@@ -1307,26 +1313,54 @@ function keyName(code) {
 function stopRecording(note) {
   if (!recording) return;
   recording.btn.textContent = t("change");
+  recording.out.innerHTML = recording.previous;
   recording = null;
   send("recordHotkeys", { value: false });
   $("hkNote").textContent = note || t("hkNote");
   if (S) render(S);
 }
-document.querySelectorAll(".hk").forEach(b => b.onclick = () => {
-  if (recording) { const same = recording.btn === b; stopRecording(); if (same) return; }
-  recording = { btn: b, key: b.dataset.key, combo: null };
+function renderDirectKeys(s) {
+  const panel = $("directKeys");
+  const devices = [{ id: s.pcId, name: t("thisPc") }, ...(s.macs || [])];
+  const signature = JSON.stringify([LANG, devices.map(m => [m.id, m.name]), s.directHotkeys]);
+  if (panel.dataset.signature === signature) return;
+  panel.dataset.signature = signature;
+  panel.replaceChildren();
+  for (const { id, name } of devices) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const combo = s.directHotkeys?.[id];
+    row.innerHTML = `<div class="label" style="overflow-wrap:anywhere">${esc(name)}<small>${t(id === s.pcId ? "hkLocal" : "hkRemote")}</small></div>
+      <span class="combo">${combo ? kbd(combo) : t("hkUnset")}</span>
+      <button class="btn hk" data-key="directHotkey">${t("change")}</button>
+      <button class="btn clearKey">${t("hkClear")}</button>`;
+    const b = row.querySelector(".hk"), clear = row.querySelector(".clearKey");
+    b.onclick = () => recordKey(b, id);
+    clear.disabled = !combo;
+    clear.onclick = () => {
+      stopRecording();
+      send("set", { key: "directHotkey", value: { id, combo: "" } });
+    };
+    panel.append(row);
+  }
+}
+function recordKey(b, id) {
+  if (recording) { const same = recording.btn === b; stopRecording(); if (same || !b.isConnected) return; }
+  const out = b.previousElementSibling;
+  recording = { btn: b, key: b.dataset.key, id, out, previous: out.innerHTML, combo: null };
   b.textContent = t("cancel");
-  (b.dataset.key === "switchHotkey" ? $("kSwitch") : $("kPanic")).innerHTML = `<span class="combo">${t("hkPress")}</span>`;
+  out.innerHTML = `<span class="combo">${t("hkPress")}</span>`;
   $("hkNote").textContent = t("hkRecording");
   send("recordHotkeys", { value: true });
-});
+}
+document.querySelectorAll(".hk").forEach(b => b.onclick = () => recordKey(b));
 window.addEventListener("keydown", e => {
   if (!recording) return;
   e.preventDefault(); e.stopPropagation();
   const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean);
   if (e.code === "Escape" && !mods.length) { stopRecording(); return; }
   const k = keyName(e.code);
-  const out = recording.key === "switchHotkey" ? $("kSwitch") : $("kPanic");
+  const out = recording.out;
   if (!k) { out.innerHTML = mods.length ? kbd(mods.join("+") + "+…") : `<span class="combo">${t("hkPress")}</span>`; return; }
   if (!mods.length) { $("hkNote").textContent = t("hkAddMod"); return; }
   recording.combo = mods.concat(k).join("+");
@@ -1337,9 +1371,9 @@ window.addEventListener("keyup", e => {
   e.preventDefault();
   // Save when the main key is released (modifiers may still be held).
   if (recording.combo && keyName(e.code)) {
-    const { key, combo } = recording;
+    const { key, id, combo } = recording;
     stopRecording();
-    send("set", { key, value: combo });
+    send("set", { key, value: id == null ? combo : { id, combo } });
   }
 }, true);
 window.addEventListener("blur", () => stopRecording());

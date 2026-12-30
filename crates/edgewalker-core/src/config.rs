@@ -140,6 +140,9 @@ pub struct Settings {
     pub remote_edge: Edge,
     pub switch_hotkey: String,
     pub panic_hotkey: String,
+    /// Optional direct shortcuts by paired device ID or layout::PC_ID.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub direct_hotkeys: std::collections::BTreeMap<String, String>,
     pub modifier_preset: ModifierPreset,
     pub edge_switching: bool,
     /// Receiver: pointer scale (receiver points per controller pixel).
@@ -342,6 +345,7 @@ impl Settings {
         self.hid_host = None;
         self.hid_hosts.clear();
         self.host_names.clear();
+        self.direct_hotkeys.retain(|id, _| id == crate::layout::PC_ID);
         self.host_layout.clear();
         self.host_settings.clear();
         self.seam_cuts.clear();
@@ -354,6 +358,7 @@ impl Settings {
         self.hid_host = v.first().cloned();
         self.hid_hosts = v;
         self.host_names.remove(id);
+        self.direct_hotkeys.remove(id);
         self.host_layout.remove(id);
         self.host_settings.remove(id);
         self.seam_cuts.retain(|[a, b]| a != id && b != id);
@@ -367,6 +372,7 @@ impl Default for Settings {
             remote_edge: Edge::Right,
             switch_hotkey: "Ctrl+Alt+Space".into(),
             panic_hotkey: "Ctrl+Alt+Backspace".into(),
+            direct_hotkeys: Default::default(),
             modifier_preset: ModifierPreset::SwapAltWin,
             edge_switching: true,
             pointer_scale: 1.0,
@@ -431,12 +437,20 @@ impl Settings {
         if switch_hotkey == panic_hotkey {
             return Err("switch and panic hotkeys must differ".into());
         }
+        let layout = self.layout(pc_w, pc_h);
+        let mut direct_hotkeys = Vec::new();
+        for (id, combo) in &self.direct_hotkeys {
+            let Some(screen) = layout.index_of_key(id) else { continue };
+            let chord: Chord = combo.parse()?;
+            if chord == switch_hotkey || chord == panic_hotkey || direct_hotkeys.iter().any(|&(c, _)| c == chord) {
+                return Err("hotkeys must differ".into());
+            }
+            direct_hotkeys.push((chord, screen));
+        }
         Ok(RouterConfig {
-            screen_mods: {
-                let l = self.layout(pc_w, pc_h);
-                l.screens.iter().map(|sc| sc.id.as_ref().map(|id| self.host(id).modifier_map()).unwrap_or_else(ModifierMap::identity)).collect()
-            },
-            layout: self.layout(pc_w, pc_h),
+            screen_mods: layout.screens.iter().map(|sc| sc.id.as_ref().map(|id| self.host(id).modifier_map()).unwrap_or_else(ModifierMap::identity)).collect(),
+            layout,
+            direct_hotkeys,
             switch_hotkey,
             panic_hotkey,
             modifier_map: match self.modifier_preset {
@@ -525,6 +539,29 @@ mod tests {
         for (l, text) in [(Language::Auto, "auto"), (Language::En, "en"), (Language::Zh, "zh")] {
             assert_eq!(serde_json::to_value(l).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn direct_shortcuts_follow_ids_and_must_be_unique() {
+        let mut s = Settings::default();
+        s.add_host("a".into());
+        s.add_host("b".into());
+        let pc = crate::layout::PC_ID.to_string();
+        s.direct_hotkeys.insert(pc.clone(), "Ctrl+Alt+1".into());
+        for conflict in ["Alt+Ctrl+1", "Ctrl+Alt+Space", "Ctrl+Alt+Backspace", "2"] {
+            s.direct_hotkeys.insert("b".into(), conflict.into());
+            assert!(s.router_config().is_err());
+        }
+        s.direct_hotkeys.insert("b".into(), "Ctrl+Alt+2".into());
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        let chord = "Ctrl+Alt+2".parse().unwrap();
+        assert!(s.router_config().unwrap().direct_hotkeys.contains(&(chord, 2)));
+        s.forget_host("a");
+        assert!(s.router_config().unwrap().direct_hotkeys.contains(&(chord, 1)));
+        s.forget_host("b");
+        assert!(!s.direct_hotkeys.contains_key("b"));
+        s.forget_hosts();
+        assert!(s.direct_hotkeys.contains_key(&pc));
     }
 
     #[test]
