@@ -2116,7 +2116,10 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
                         if let Some((old, _)) = &connected {
                             pointers.insert(old.clone(), last_pointer);
                         }
-                        last_pointer = pointers.get(&id).copied().unwrap_or((bounds.w / 2.0, bounds.h / 2.0));
+                        last_pointer = pointers.get(&id).copied().unwrap_or_else(|| {
+                            host_params(&id).map(|hp| (hp.width / 2.0, hp.height / 2.0))
+                                .unwrap_or((bounds.w / 2.0, bounds.h / 2.0))
+                        });
                         connected = Some((id, dev));
                         clients = None;
                         params_gen = u64::MAX;
@@ -2318,7 +2321,7 @@ fn serve(p: &mut HogpParams, out_rx: &std::sync::mpsc::Receiver<Msg>, stop: &Ato
         for (ti, m) in todo.into_iter().enumerate() {
             let model_only = model_only_at == Some(ti);
             if matches!(m, Msg::Enter { .. }) && p.pointer_mode == PointerMode::Relative {
-                hid.sync_relative_origin();
+                hid.restore_relative_origin(last_pointer);
             }
             let o = model.handle(m, now_ms, last_pointer);
             for i in o.inject {
